@@ -73,7 +73,7 @@ Before starting the **betaHMM** walk through, the user should have a working
 R software environment installed on their machine. The **betaHMM** package has
 the following dependencies which, if not already installed on the machine will
 automatically be installed along with the package:
-**stats, ggplot2, utils,  scales, methods, pROC, foreach, doParallel, cowplot,
+**stats, ggplot2, utils,  scales, methods, pROC, parallel, cowplot,
 dplyr, tidyr, stringr**.
 
 
