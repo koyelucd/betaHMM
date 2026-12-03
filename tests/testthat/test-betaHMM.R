@@ -47,18 +47,20 @@ test_that("treatment_group is a vector of string values",{
 })
 
 test_that("parallel_process takes a TRUE/FALSE value",{
-    expect_error(betaHMM(obj1,obj2,M=3,N=4,R=2,
-                         parallel_process=c(1,2)))
-    expect_error(betaHMM(obj1,obj2,M=3,N=4,R=2,
-                         parallel_process=1))
-    expect_error(betaHMM(obj1,obj2,M=3,N=4,R=2,
-                         parallel_process=list(a=1,b=1)))
-    expect_error(betaHMM(obj1,obj2,M=3,N=4,R=2,
-                         parallel_process=matrix(rnorm(6),ncol=2)))
-    expect_error(betaHMM(obj1,obj2,M=3,N=4,R=2,
-                         parallel_process="abc"))
+    for (flag in list(c(1, 2), 1, list(a=1, b=1), matrix(rnorm(6), ncol=2),
+                      "abc", NA, logical(), c(TRUE, FALSE), matrix(TRUE))) {
+        expect_error(betaHMM(obj1, obj2, M=3, N=4, R=2, parallel_process=flag),
+                     "parallel_process must be TRUE or FALSE", fixed=TRUE)
+    }
 })
 
+
+test_that("serial and single-chromosome jobs use the current R process", {
+    pid <- Sys.getpid()
+    worker_pid <- function(chr) Sys.getpid()
+    expect_identical(chromosome_apply(1:2, FALSE, worker_pid), list(pid, pid))
+    expect_identical(chromosome_apply(1L, TRUE, worker_pid), list(pid))
+})
 
 test_that("seed takes a numerical scalar value",{
     expect_error(betaHMM(obj1,obj2,M=3,N=4,R=2,

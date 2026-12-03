@@ -1,5 +1,23 @@
 globalVariables(c("betaHMMresults", "CHR", "IlmnID", "MAPINFO", "chr",
                     "cond_prob_threshold"))
+
+# Run one task per chromosome and release socket workers on errors as well.
+chromosome_apply <- function(chromosomes, parallel_process, FUN) {
+    if (!is.logical(parallel_process) || length(parallel_process) != 1L ||
+        !is.null(dim(parallel_process)) || is.na(parallel_process)) {
+        stop("parallel_process must be TRUE or FALSE.")
+    }
+    if (parallel_process && length(chromosomes) > 1L) {
+        workers <- min(length(chromosomes), parallel::detectCores() - 1L)
+        if (!is.na(workers) && workers > 1L) {
+            cluster <- parallel::makeCluster(workers)
+            on.exit(parallel::stopCluster(cluster))
+            return(parallel::parLapply(cluster, chromosomes, FUN))
+        }
+    }
+    lapply(chromosomes, FUN)
+}
+
 #' The betaHMM model parameter estimation function
 #' @description A homogeneous hidden Markov model for the beta valued DNA
 #' methylation data.
@@ -56,9 +74,6 @@ globalVariables(c("betaHMMresults", "CHR", "IlmnID", "MAPINFO", "chr",
 #' @importClassesFrom S4Vectors DataFrame
 #' @importMethodsFrom S4Vectors metadata
 #' @importFrom stats complete.cases
-#' @importFrom foreach foreach %dopar%
-#' @importFrom parallel makeCluster detectCores stopCluster
-#' @importFrom doParallel registerDoParallel
 #' @importFrom SummarizedExperiment SummarizedExperiment
 #' @example inst/examples/betaHMM_package.R
 #'
@@ -101,9 +116,6 @@ betaHMMrun <- function(methylation_data, annotation_file, M, N, R,
     sorted_data <- as.data.frame(sorted_data)
     chr_unique <- unique(sorted_data$CHR)
     chr_unique <- as.character(sort(as.numeric(chr_unique)))
-    ncores_bh <- ifelse(parallel_process == FALSE, 2L, detectCores())
-    my.cluster_bh <- makeCluster(ncores_bh - 1)
-    registerDoParallel(cl = my.cluster_bh)
     betaHMM_workflow <- function(data_chr, K, M, N, R, chr, seed = NULL,
                                  iterations=100) {
         data <- subset(data_chr, select = -c(CHR, MAPINFO, IlmnID))
@@ -119,18 +131,11 @@ betaHMMrun <- function(methylation_data, annotation_file, M, N, R,
                     sp_2 = out_baumwelch$phi$sp_2, z = out_baumwelch$z,
                     llk=out_baumwelch$log_vec,
                     hiddenStates=out_viterbi,chr=chr))}
-    comb <- function(x, ...) {lapply(seq_along(x),
-                                     function(i) c(x[[i]],
-                                                   lapply(list(...),
-                                                         function(y) y[[i]])))}
-    beta_chr_out <- foreach(chr = seq(1, length(chr_unique)),
-                            .combine = "comb", .multicombine = TRUE,
-                            .init = list(list(), list(), list(),
-                                         list(), list(), list(),
-                                         list(), list())) %dopar%
-        betaHMM_workflow(sorted_data[sorted_data$CHR == chr_unique[chr], ],
-                         K, M, N, R, chr_unique[chr],seed,iterations)
-    stopCluster(cl = my.cluster_bh)
+    per_chr <- chromosome_apply(chr_unique, parallel_process, function(chr) {
+        betaHMM_workflow(sorted_data[sorted_data$CHR == chr, ],
+                         K, M, N, R, chr, seed, iterations)
+    })
+    beta_chr_out <- lapply(seq_len(8L), function(i) lapply(per_chr, `[[`, i))
     z_final_out <- as.data.frame(do.call(rbind, beta_chr_out[[5]]))
     chromosome_number <- unlist(beta_chr_out[[8]])
     chromosome_number_list <- paste("chr", chromosome_number)
@@ -313,9 +318,6 @@ dmc_identification_run <- function(betaHMM_object, AUC_threshold = 0.8,
 #' The object also returns the chromosomes analysed by the betaHMM model as
 #' the metadata.
 #' @importFrom stats complete.cases
-#' @importFrom foreach foreach %dopar%
-#' @importFrom parallel detectCores makeCluster stopCluster
-#' @importFrom doParallel registerDoParallel
 #' @importFrom SummarizedExperiment SummarizedExperiment
 #' @example inst/examples/betaHMM_package.R
 
@@ -323,9 +325,6 @@ dmr_identification_run <- function(dmc_identification_object, DMC_count = 2,
                                    parallel_process = FALSE, ...) {
     dmc_df <- dmc_identification_object
     chr_unique <- unique(dmc_df$CHR)
-    ncores <- ifelse(parallel_process == FALSE, 2L, detectCores())
-    my.cluster <- makeCluster(ncores - 1)
-    registerDoParallel(cl = my.cluster)
     dmr_parallel <- function(dmc_df_chr, DMC_count) {
         block_counter<-0
         block_start <- 0
@@ -373,10 +372,10 @@ dmr_identification_run <- function(dmc_identification_object, DMC_count = 2,
         }))
         }
         return(df_unique)}
-    dmr_mat <- foreach(chr = seq(1, length(chr_unique)),
-                       .combine = rbind) %dopar%
-        dmr_parallel(dmc_df[dmc_df$CHR == chr_unique[chr],], DMC_count)
-    stopCluster(cl = my.cluster)
+    per_chr <- chromosome_apply(chr_unique, parallel_process, function(chr) {
+        dmr_parallel(dmc_df[dmc_df$CHR == chr, ], DMC_count)
+    })
+    dmr_mat <- do.call(rbind, per_chr)
     dmr_df <- dmr_mat[complete.cases(dmr_mat), , drop=FALSE]
     rownames(dmr_df) <- dmr_df$start_CpG
     select.results <- SummarizedExperiment(assays = dmr_df,
